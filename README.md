@@ -50,6 +50,7 @@ Dashboards → 우상단 메뉴 → Resources 에서 `/local/lemon-floorplan-car
 | `temp_bands` | 온도 구간 경계(℃). 기본 `{cold: 18, cool: 22, warm: 26, hot: 29}` |
 | `air` | 평면도 아래 공기질 줄에 놓을 엔티티 목록 |
 | `outdoor` | 카드 제목 옆에 실외 온·습도 표시. `weather` 엔티티 하나 또는 센서 목록 |
+| `rooms.<area>.order` | "자주 쓰는 것" 에서 **앞으로 당길** 엔티티. 적은 것만 이 순서로 오고 나머지는 그대로입니다 |
 | `rooms.<area>.pin` | 방 팝업 "자주 쓰는 것" 에 **추가** |
 | `rooms.<area>.primary` | "자주 쓰는 것" 을 통째로 **교체** (`pin` 무시) |
 | `rooms.<area>.env` | 그 방의 대표 온·습도 센서를 못박습니다 (아래 주의) |
@@ -73,7 +74,13 @@ popup_features:                   # 이 에어컨만 스윙까지 노출
 rooms:
   living:
     env: [sensor.living_temperature, sensor.living_humidity]
+    order: [cover.living_door, cover.living_curtain]   # 같이 쓰는 둘을 앞에 나란히
 ```
+
+"자주 쓰는 것" 의 기본 순서는 device 이름순입니다. 같이 쓰는 기기가 이름 때문에 멀리
+떨어져 있으면 `order` 에 그 둘만 적으십시오. 적지 않은 기기는 원래 자리에 그대로 있고,
+나중에 기기를 추가해도 자동으로 잡힙니다. 순서를 전부 직접 정하고 싶을 때만 `primary`
+를 쓰십시오 — 그쪽은 통째로 교체라 새 기기가 자동으로 들어오지 않습니다.
 
 ### 방 색
 

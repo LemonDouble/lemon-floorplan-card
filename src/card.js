@@ -14,7 +14,8 @@
  *   도메인을 찾고, 그 도메인 엔티티를 전부 대표로 쓴다. 그래서
  *     - 에어컨 device → climate 하나 (companion 스위치 10개는 접힘)
  *     - 2구 벽스위치 → switch 두 개 다 노출
- *   가 된다. rooms.<area>.primary 로 완전히 덮어쓸 수 있다.
+ *   가 된다. 나열 순서는 device 이름순이고, rooms.<area>.order 로 일부만 앞으로
+ *   당기거나 rooms.<area>.primary 로 목록을 통째로 덮어쓸 수 있다.
  *
  * 의존하는 HA API
  *   hass.states / hass.callService / hass.callWS   — 공식 문서에 있는 것만 사용
@@ -572,6 +573,7 @@ class LemonFloorplanCard extends HTMLElement {
    *
    * 대표는 임의로 고르지 않는다. device 안에서 PRIMARY_PRIORITY 가 가장 높은
    * 도메인을 찾고 그 도메인 엔티티를 전부 쓴다.
+   * 나열 순서는 device 이름순이고, order 에 적은 엔티티만 앞으로 당긴다.
    */
   _buildRoom(area, devMap, devName) {
     const roomCfg = this._config.rooms?.[area] || {};
@@ -598,6 +600,14 @@ class LemonFloorplanCard extends HTMLElement {
       if (top) primary.push(...cand.filter((e) => dom(e) === top));
       // 이 device 에 속한 pin 은 대표 바로 뒤에 붙인다 (에어컨 옆에 무풍·풍량이 오도록)
       primary.push(...ids.filter((e) => pin.has(e) && !primary.includes(e)));
+    }
+
+    // order 에 적은 것만 그 순서대로 앞으로 당긴다. 안 적은 것은 device 이름순 그대로
+    // 뒤에 남는다 (sort 가 안정 정렬이다). primary 는 이미 명시 순서라 건너뛴다.
+    if (!override && roomCfg.order?.length) {
+      const rank = new Map(roomCfg.order.map((e, i) => [e, i]));
+      const rankOf = (e) => rank.get(e) ?? Number.MAX_SAFE_INTEGER;
+      primary.sort((x, y) => rankOf(x) - rankOf(y));
     }
 
     return {
