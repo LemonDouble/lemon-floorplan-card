@@ -135,15 +135,6 @@ function toneOf(eid, st) {
   }
 }
 
-/** 짧게 눌렀을 때 켜고 끌 수 있는 도메인. homeassistant.toggle 이 먹는 것들이다.
- *  lock 은 toggle 서비스가 없어서 따로 처리하고, 나머지(sensor·binary_sensor·vacuum 등)는
- *  토글할 게 없으므로 짧게 눌러도 상세를 연다. */
-const TOGGLEABLE = new Set([
-  "light", "switch", "fan", "input_boolean", "media_player",
-  "cover", "humidifier", "climate", "siren", "valve", "remote",
-]);
-const HOLD_MS = 500;      // 이 이상 누르고 있으면 길게 누른 것으로 본다
-const MOVE_TOL = 10;      // px. 이만큼 움직이면 스크롤로 보고 취소한다
 /** 커튼이 열렸을 때 한 폭이 차지하는 창 폭의 비율. 나머지는 창이 드러난다 */
 const CURTAIN_OPEN = 0.13;
 
@@ -349,18 +340,6 @@ const CARD_CSS = `
   .plan svg .room[data-tint="temp-warm"] { fill: var(--fp-temp-warm, #ffa726); }
   .plan svg .room[data-tint="temp-hot"]  { fill: var(--fp-temp-hot,  #ef5350); fill-opacity: .23; }
 
-  /* 엔티티가 연결된 가구: 투명 히트영역이 맨 위에 깔린다 */
-  .plan svg .hotspot {
-    fill: var(--state-icon-active-color, #f9a825); fill-opacity: 0;
-    pointer-events: all; cursor: pointer; touch-action: none;
-    transition: fill-opacity .15s ease;
-  }
-  .plan svg .hotspot:hover { fill-opacity: .18; }
-  /* 누르고 있는 동안 hold_time 에 맞춰 서서히 진해진다 = 길게 누르기 진행 표시 */
-  .plan svg .hotspot.pressing {
-    fill-opacity: .45;
-    transition: fill-opacity var(--hold-ms, 500ms) linear;
-  }
   /* 켜짐 표시.
      조명만 실제로 발광시키고, 나머지 기기는 실루엣을 따라 얇은 테두리만 준다.
      에어컨·세탁기가 등처럼 환하게 빛나면 어색해서 갈랐다.
@@ -500,7 +479,7 @@ class LemonFloorplanCard extends HTMLElement {
       this._render();
       await Promise.all([this._loadSvg(), this._loadRegistry()]);
       this._wireRooms();
-      this._wireObjects();
+      this._collectObjects();
       this._wireCurtains();
       this._wireLabels();
       this._wireAir();
@@ -626,91 +605,18 @@ class LemonFloorplanCard extends HTMLElement {
   }
 
   /**
-   * data-entity 가 붙은 가구마다 투명 히트영역을 SVG 맨 위에 만든다.
-   *
-   * 가구 레이어를 그냥 클릭 가능하게 만들 수는 없다. 가구는 방 틴트(.room)에
-   * 덮여야 예쁘고, 그러려면 가구가 방보다 아래에 있어야 하는데, 아래에 있으면
-   * 클릭을 방이 먼저 먹는다. 그래서 위치만 복사한 rect 를 맨 위에 깐다.
-   * data-entity 가 없는 장식 가구는 rect 가 안 생기므로 클릭이 방으로 떨어진다.
+   * data-entity 가 붙은 가구를 모아 둔다. 상태 표시(_paintObjects)가 이 목록을 쓴다.
+   * 가구는 방 틴트 아래 레이어라 클릭이 방으로 떨어진다 — 가구를 눌러도 방 팝업이 열린다.
    */
-  _wireObjects() {
+  _collectObjects() {
     const svg = this.shadowRoot.querySelector("#lemon-floorplan");
     if (!svg) return;
     this._objects = [];
 
-    let layer = svg.querySelector("#fp-hotspots");
-    if (layer) layer.remove();
-    layer = document.createElementNS(svg.namespaceURI, "g");
-    layer.id = "fp-hotspots";
-
     for (const img of svg.querySelectorAll("#fp-furniture image[data-entity]")) {
       const eid = this._resolve(img.getAttribute("data-entity"));
       if (!eid || !this._hass.states[eid]) continue;  // 없는 엔티티는 조용히 건너뛴다
-      const r = document.createElementNS(svg.namespaceURI, "rect");
-      for (const a of ["x", "y", "width", "height", "transform"]) {
-        const v = img.getAttribute(a);
-        if (v !== null) r.setAttribute(a, v);
-      }
-      r.setAttribute("class", "hotspot");
-      this._wirePress(r, eid);
-      layer.appendChild(r);
       this._objects.push({ img, eid, light: LIGHT_ASSETS.has(assetOf(img.id)) });
-    }
-    svg.appendChild(layer);                            // 맨 위
-  }
-
-  /**
-   * 짧게 누르면 켜고 끄고, 길게 누르면 상세를 연다.
-   *
-   * click 대신 pointer 이벤트로 직접 구현한다. click 만으로는 길게 누른 것을
-   * 구분할 수 없고, 길게 눌러 상세를 연 뒤에 click 이 또 날아와 토글까지
-   * 되어버리기 때문이다. 손가락이 MOVE_TOL 이상 움직이면 스크롤로 보고 취소한다.
-   */
-  _wirePress(el, eid) {
-    const hold = this._config.hold_time ?? HOLD_MS;
-    el.style.setProperty("--hold-ms", `${hold}ms`);
-
-    el.addEventListener("pointerdown", (ev) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      const sx = ev.clientX, sy = ev.clientY;
-      let held = false;
-      el.classList.add("pressing");                 // 누르는 동안 서서히 물든다
-      try { el.setPointerCapture(ev.pointerId); } catch (_) { /* 무시 */ }
-
-      const done = () => {
-        clearTimeout(timer);
-        el.classList.remove("pressing");
-        el.removeEventListener("pointermove", move);
-        el.removeEventListener("pointerup", up);
-        el.removeEventListener("pointercancel", done);
-      };
-      const timer = setTimeout(() => { held = true; done(); this._moreInfo(eid); }, hold);
-      const move = (e) => {
-        if (Math.hypot(e.clientX - sx, e.clientY - sy) > MOVE_TOL) done();   // 스크롤
-      };
-      const up = (e) => {
-        e.stopPropagation();
-        if (held) return;                           // 이미 상세를 열었다
-        done();
-        this._tap(eid);
-      };
-      el.addEventListener("pointermove", move);
-      el.addEventListener("pointerup", up);
-      el.addEventListener("pointercancel", done);
-    });
-  }
-
-  /** 짧게 누름 */
-  _tap(eid) {
-    const hass = this._hass, st = hass.states[eid], d = dom(eid);
-    if (!st) return;
-    if (d === "lock") {
-      hass.callService("lock", st.state === "locked" ? "unlock" : "lock", { entity_id: eid });
-    } else if (TOGGLEABLE.has(d)) {
-      hass.callService("homeassistant", "toggle", { entity_id: eid });
-    } else {
-      this._moreInfo(eid);          // 켜고 끌 수 없는 건 상세를 연다
     }
   }
 
@@ -1196,7 +1102,6 @@ class LemonFloorplanCardEditor extends HTMLElement {
         .plan svg { width: 100%; height: auto; display: block; touch-action: none; }
         .plan svg .room { pointer-events: none; }
         .plan svg #fp-furniture image { pointer-events: none; }
-        .plan svg #fp-hotspots { display: none; }
         .sel { fill: none; stroke: var(--error-color, #e5484d); stroke-width: 3;
                stroke-dasharray: 8 6; pointer-events: none; }
         .err { padding: 12px; color: var(--error-color, #db4437); font: 13px ui-monospace, monospace; }
@@ -1254,7 +1159,7 @@ class LemonFloorplanCardEditor extends HTMLElement {
     this._select(hit.el);
     const start = readBox(hit.el);
     // 캡처하지 않으면 커서가 SVG 밖으로 나갔을 때 pointerup 을 놓쳐 손을 뗀 뒤에도
-    // 가구가 계속 따라다닌다. 카드 쪽 _wirePress 와 같은 처리다.
+    // 가구가 계속 따라다닌다.
     try { this._svg.setPointerCapture(ev.pointerId); } catch (_) { /* 무시 */ }
     const move = (e) => {
       const q = toViewBox(this._svg, e);
