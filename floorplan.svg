@@ -151,8 +151,6 @@
     <image id="o-tv-stand-1" href="fp/tv-stand.webp" data-entity="media_player.geosil_tv_adb" x="339.8" y="221.9" width="134.3" height="37.1" transform="rotate(-90 407 240.5)"/>
     <image id="o-speaker-1" href="fp/speaker.webp" data-entity="media_player.jubang_seupikeo" x="463.8" y="569.1" width="24" height="24"/>
     <image id="o-ac-stand-1" href="fp/ac-stand.webp" data-entity="climate.geosil_eeokeon" x="345.7" y="170.6" width="37" height="38"/>
-    <image id="o-dehumidifier-1" href="fp/dehumidifier.webp" data-entity="humidifier.ldh_7700_dehumidifier" x="197.7" y="410.9" width="42" height="32" transform="rotate(-90 218.7 426.9)"/>
-    <image id="o-humidifier-1" href="fp/humidifier.webp" data-entity="humidifier.xiaomi_p3_6236_humidifier" x="778.2" y="47" width="35.1" height="35.1"/>
     <image id="o-sofa-1" href="fp/sofa.webp" x="30.5" y="207.4" width="132.7" height="61.7" transform="rotate(-90 96.9 238.2)"/>
     <image id="o-table-white-1" href="fp/table-white.webp" x="468.5" y="564.7" width="84.8" height="48.3" transform="rotate(-90 510.9 588.8)"/>
     <image id="o-ceiling-light-3" href="fp/ceiling-light.webp" data-entity="switch.cimsil_seuwici" x="567.9" y="254.2" width="34" height="34"/>
