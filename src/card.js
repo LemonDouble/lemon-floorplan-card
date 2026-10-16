@@ -35,16 +35,24 @@ const EMBEDDED_SVG = ""; /*__FLOORPLAN__*/
 const EMBEDDED_ASSETS = {}; /*__ASSETS__*/
 
 /**
- * 방 색(틴트)을 정하는 두 가지 방식.
+ * 방 색(틴트)을 정하는 방식.
  *
  *   temperature (기본)  방 색 = 그 방 온도. 기기 켜짐은 가구 이펙트가 알린다.
+ *   light               방 색 = 조명. 천장등이 켜지면 방이 밝아지고, 간접등만
+ *                       켜져 있으면 램프 자리에서 주황빛이 번진다.
  *   device              방 색 = 켜진 기기 종류.
  *   off                 방을 칠하지 않는다.
  *
  * 온도 방식으로 기본을 옮긴 이유: 조명은 어차피 가구가 발광해서 눈에 띄는데,
  * 온도는 숫자를 읽기 전에는 알 수 없었다. 방 전체를 물들이는 자리는 "읽지 않고도
  * 알아야 하는 것" 에 주는 편이 낫다.
+ *
+ * config.room_tint 는 처음 보여 줄 값이고, 카드 머리의 토글로 고른 값이 있으면
+ * 그쪽이 이긴다. 토글 값은 HA 사용자별 frontend user data 에 저장한다 — 같은
+ * 계정이면 폰과 PC 가 공유하고, 키오스크처럼 다른 계정은 따로 기억한다.
  */
+const TINT_TOGGLE = [["temperature", "온도"], ["light", "조명"]];
+const USER_DATA_KEY = CARD_TAG;
 
 /** 온도 구간. 위에서부터 v < max 를 처음 만족하는 칸이 이긴다.
  *  쾌적 구간(tint: null)은 일부러 칠하지 않는다 — 늘 물들어 있으면 경고가 묻힌다.
@@ -120,7 +128,13 @@ const OBJECT_ON = {
  *  환풍기와 식물등 스마트플러그도 섞여 있다. 그래서 오브젝트 id 에 박힌
  *  에셋 이름으로 가른다 (id 는 `o-<에셋>-<번호>` 규칙). */
 const LIGHT_ASSETS = new Set(["ceiling-light", "table-lamp", "floor-lamp", "led-strip"]);
+const CEILING_ASSETS = new Set(["ceiling-light"]);
 const assetOf = (id) => (id || "").replace(/^o-/, "").replace(/-\d+$/, "");
+
+/** 간접등 빛이 번지는 반경 (viewBox 단위). 거실·침실 폭(약 370~390)의 절반을 넘겨
+ *  방 대부분에 옅게 닿되 벽 너머 방까지는 가지 않게 잡았다. 번짐은 방 도형으로
+ *  잘리므로 반경이 커도 옆방을 칠하지는 않는다. */
+const LAMP_GLOW_RADIUS = 220;
 
 /** 조명이 아닌 가구의 테두리 색을 도메인으로 정한다 */
 function toneOf(eid, st) {
@@ -285,6 +299,17 @@ const CARD_CSS = `
            color: var(--primary-text-color); }
   .outdoor { margin-inline-start: auto; font-size: 12px;
              color: var(--secondary-text-color); }
+  .mode { display: inline-flex; align-self: center; padding: 2px; border-radius: 8px;
+          background: var(--secondary-background-color, #f1f3f6); }
+  .mode button {
+    border: 0; background: none; cursor: pointer; padding: 3px 10px; border-radius: 6px;
+    font: 500 12px/1.4 var(--ha-font-family-body, system-ui, sans-serif);
+    color: var(--secondary-text-color);
+  }
+  .mode button[aria-pressed="true"] {
+    background: var(--card-background-color, #fff); color: var(--primary-text-color);
+    box-shadow: 0 1px 2px rgba(0,0,0,.15);
+  }
   .outdoor:empty { display: none; }
   .outdoor::before { content: "바깥 "; opacity: .7; }
   .plan { position: relative; container-type: inline-size; }
@@ -339,6 +364,14 @@ const CARD_CSS = `
   .plan svg .room[data-tint="temp-cool"] { fill: var(--fp-temp-cool, #4fc3f7); }
   .plan svg .room[data-tint="temp-warm"] { fill: var(--fp-temp-warm, #ffa726); }
   .plan svg .room[data-tint="temp-hot"]  { fill: var(--fp-temp-hot,  #ef5350); fill-opacity: .23; }
+
+  /* 조명 틴트 (room_tint: light).
+     천장등은 방 전체를 고르게 밝힌다. 간접등은 방을 칠하지 않고 램프마다 깔린
+     번짐 레이어(.glow)를 켠다 — 한 방에 램프가 둘이면 번짐도 두 군데서 난다. */
+  .plan svg .room[data-tint="lit-ceiling"] { fill: var(--fp-ceiling-light, #fff3c4); fill-opacity: .55; }
+  .plan svg .room[data-tint="lit-ceiling"]:hover { fill-opacity: .65; }
+  .plan svg .glow { pointer-events: none; opacity: 0; transition: opacity .35s ease; }
+  .plan svg .glow[data-on] { opacity: 1; }
 
   /* 켜짐 표시.
      조명만 실제로 발광시키고, 나머지 기기는 실루엣을 따라 얇은 테두리만 준다.
@@ -477,7 +510,10 @@ class LemonFloorplanCard extends HTMLElement {
     this._booting = true;
     try {
       this._render();
-      await Promise.all([this._loadSvg(), this._loadRegistry()]);
+      const [, , saved] = await Promise.all([
+        this._loadSvg(), this._loadRegistry(), this._loadSavedTint()]);
+      this._tint = saved ?? this._config.room_tint ?? "temperature";
+      this._wireModeToggle();
       this._wireRooms();
       this._collectObjects();
       this._wireCurtains();
@@ -524,16 +560,20 @@ class LemonFloorplanCard extends HTMLElement {
     }
 
     // 1) area -> device -> [entity_id]
+    // _entityArea 는 팝업 필터(exclude 등)와 무관하게 둔다. 조명 틴트가 가구의
+    // 방을 찾을 때 쓰는데, 팝업에서 뺀 조명도 방은 밝혀야 하기 때문이다.
     const byArea = {};
+    this._entityArea = {};
     for (const e of entities) {
+      const area = e.area_id ?? devArea[e.device_id] ?? null;
+      if (!area) continue;
+      this._entityArea[e.entity_id] = area;
+
       if (e.disabled_by || e.hidden_by) continue;
       if (e.entity_category) continue;                 // config / diagnostic 제외
       if (this._exEnt.has(e.entity_id)) continue;
       if (!TIER_OF[dom(e.entity_id)]) continue;        // update, event 등 제외
       if (e.device_id && devSkip.has(e.device_id)) continue;
-
-      const area = e.area_id ?? devArea[e.device_id] ?? null;
-      if (!area) continue;
 
       ((byArea[area] ||= {})[e.device_id || "_"] ||= []).push(e.entity_id);
     }
@@ -596,6 +636,44 @@ class LemonFloorplanCard extends HTMLElement {
     };
   }
 
+  /** 저장된 토글 값. 없거나 읽기에 실패하면 null 이라 config.room_tint 가 쓰인다 */
+  async _loadSavedTint() {
+    try {
+      const res = await this._hass.callWS({ type: "frontend/get_user_data", key: USER_DATA_KEY });
+      return res?.value?.room_tint ?? null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  _wireModeToggle() {
+    const group = this.shadowRoot.querySelector(".mode");
+    for (const [mode, label] of TINT_TOGGLE) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.dataset.mode = mode;
+      button.onclick = () => this._setTint(mode);
+      group.appendChild(button);
+    }
+    this._paintModeToggle();
+  }
+
+  _paintModeToggle() {
+    for (const button of this.shadowRoot.querySelectorAll(".mode button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === this._tint));
+    }
+  }
+
+  _setTint(mode) {
+    if (this._tint === mode) return;
+    this._tint = mode;
+    this._sig = {};
+    this._paintModeToggle();
+    this._paint();
+    this._hass.callWS({ type: "frontend/set_user_data", key: USER_DATA_KEY, value: { room_tint: mode } })
+      .catch((err) => console.warn(`[${CARD_TAG}] 방 색 모드를 저장하지 못했습니다`, err));
+  }
+
   _wireRooms() {
     for (const el of this.shadowRoot.querySelectorAll(".plan .room")) {
       const areaId = el.id.replace(/^room-/, "");
@@ -616,8 +694,54 @@ class LemonFloorplanCard extends HTMLElement {
     for (const img of svg.querySelectorAll("#fp-furniture image[data-entity]")) {
       const eid = this._resolve(img.getAttribute("data-entity"));
       if (!eid || !this._hass.states[eid]) continue;  // 없는 엔티티는 조용히 건너뛴다
-      this._objects.push({ img, eid, light: LIGHT_ASSETS.has(assetOf(img.id)) });
+      const asset = assetOf(img.id);
+      const light = LIGHT_ASSETS.has(asset);
+      const o = { img, eid, light, area: this._entityArea[eid] };
+      if (light) o.ceiling = CEILING_ASSETS.has(asset);
+      if (light && !o.ceiling) o.glow = this._makeGlow(svg, img, o.area);
+      this._objects.push(o);
     }
+  }
+
+  /**
+   * 간접등 하나의 번짐 레이어. 그 방 도형을 한 벌 더 깔고 램프 중심의
+   * radialGradient 로 칠한다. 방 도형으로 칠하니 번짐이 벽에서 자연히 잘린다.
+   * 가구 위·방 히트영역 아래에 두어 클릭은 그대로 방으로 간다.
+   */
+  _makeGlow(svg, img, area) {
+    const shape = area && svg.querySelector(`#room-${CSS.escape(area)}`)?.getAttribute("href");
+    if (!shape) return null;
+    const NS = svg.namespaceURI;
+    const layer = svg.querySelector("#fp-glows") || (() => {
+      const g = document.createElementNS(NS, "g");
+      g.id = "fp-glows";
+      svg.querySelector("#fp-rooms").before(g);
+      return g;
+    })();
+    const defs = svg.querySelector("defs") || svg.insertBefore(document.createElementNS(NS, "defs"), svg.firstChild);
+
+    const b = readBox(img);
+    const grad = document.createElementNS(NS, "radialGradient");
+    grad.id = `fp-glow-${img.id}`;
+    grad.setAttribute("gradientUnits", "userSpaceOnUse");
+    grad.setAttribute("cx", round1(b.x + b.w / 2));
+    grad.setAttribute("cy", round1(b.y + b.h / 2));
+    grad.setAttribute("r", LAMP_GLOW_RADIUS);
+    for (const [offset, opacity] of [[0, .55], [.4, .24], [1, 0]]) {
+      const stop = document.createElementNS(NS, "stop");
+      stop.setAttribute("offset", offset);
+      stop.setAttribute("style",
+        `stop-color: var(--fp-lamp-light, #ff9933); stop-opacity: ${opacity}`);
+      grad.appendChild(stop);
+    }
+    defs.appendChild(grad);
+
+    const glow = document.createElementNS(NS, "use");
+    glow.setAttribute("href", shape);
+    glow.setAttribute("class", "glow");
+    glow.setAttribute("fill", `url(#${grad.id})`);
+    layer.appendChild(glow);
+    return glow;
   }
 
   /**
@@ -650,6 +774,7 @@ class LemonFloorplanCard extends HTMLElement {
   _paint() {
     if (!this._hass || !this._rooms) return;
     this._paintRooms();
+    this._paintGlows();
     this._paintCurtains();
     this._paintObjects();
     this._paintEnvLabels();
@@ -678,6 +803,24 @@ class LemonFloorplanCard extends HTMLElement {
     }
   }
 
+  /** 간접등 번짐. 조명 틴트일 때만, 그리고 그 방 천장등이 꺼져 있을 때만 켠다 */
+  _paintGlows() {
+    for (const o of this._objects || []) {
+      if (!o.glow) continue;
+      const on = this._tint === "light" && this._isOn(o) && !this._lightTint(o.area);
+      if (o.glowOn === on) continue;
+      o.glowOn = on;
+      if (on) o.glow.setAttribute("data-on", "");
+      else o.glow.removeAttribute("data-on");
+    }
+  }
+
+  _isOn(o) {
+    const st = this._hass.states[o.eid];
+    const rule = st && OBJECT_ON[dom(o.eid)];
+    return Boolean(rule && rule(st));
+  }
+
   /** 닫히면 두 폭이 창을 반씩 덮고, 열리면 양끝으로 물러난다 */
   _paintCurtains() {
     for (const c of this._curtains || []) {
@@ -693,9 +836,7 @@ class LemonFloorplanCard extends HTMLElement {
   /** 가구마다 자기 엔티티 상태를 표시한다. 조명은 발광, 나머지는 도메인 색 테두리 */
   _paintObjects() {
     for (const o of this._objects || []) {
-      const st = this._hass.states[o.eid];
-      const rule = st && OBJECT_ON[dom(o.eid)];
-      const tone = rule && rule(st) ? (o.light ? "light" : toneOf(o.eid, st)) : null;
+      const tone = this._isOn(o) ? (o.light ? "light" : toneOf(o.eid, this._hass.states[o.eid])) : null;
       if (o.tone === tone) continue;
       o.tone = tone;
       if (tone) o.img.setAttribute("data-on", tone);
@@ -813,14 +954,21 @@ class LemonFloorplanCard extends HTMLElement {
 
   /** 방 하나의 틴트 값. 없으면 null (칠하지 않음) */
   _roomTint(areaId) {
-    const mode = this._config.room_tint ?? "temperature";
+    const mode = this._tint;
     if (mode === "off") return null;
     if (mode === "device") return this._deviceTint(areaId);
+    if (mode === "light") return this._lightTint(areaId);
 
     const st = this._envOf(areaId).temperature;
     const v = st ? parseFloat(st.state) : NaN;
     if (!Number.isFinite(v)) return null;           // 센서 없는 방은 안 칠한다
     return bandsOf(this._config.temp_bands).find((b) => v < b.max)?.tint ?? null;
+  }
+
+  /** 천장등이 하나라도 켜져 있으면 방 전체를 밝힌다. 간접등은 _paintGlows 가 맡는다 */
+  _lightTint(areaId) {
+    const lit = (this._objects || []).some((o) => o.ceiling && o.area === areaId && this._isOn(o));
+    return lit ? "lit-ceiling" : null;
   }
 
   /** 켜진 기기 종류로 정하던 예전 방식. DEVICE_TINT 표의 순서가 우선순위다. */
@@ -1033,10 +1181,11 @@ class LemonFloorplanCard extends HTMLElement {
       <style>${CARD_CSS}</style>
 
       <ha-card class="card">
-        ${this._config.title || this._config.outdoor ? `<div class="head">
+        <div class="head">
+          <div class="mode" role="group" aria-label="방 색 기준"></div>
           ${this._config.title ? `<div class="title">${esc(this._config.title)}</div>` : ""}
           <div class="outdoor"></div>
-        </div>` : ""}
+        </div>
         <div class="plan"></div>
         <div class="air"></div>
       </ha-card>
@@ -1090,7 +1239,7 @@ class LemonFloorplanCardEditor extends HTMLElement {
         .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
                padding: 4px 0 10px; font: 13px/1.5 var(--ha-font-family-body, system-ui, sans-serif);
                color: var(--secondary-text-color); }
-        button { font: inherit; padding: 5px 12px; border-radius: 8px; cursor: pointer;
+        button, select { font: inherit; padding: 5px 12px; border-radius: 8px; cursor: pointer;
                  border: 1px solid var(--divider-color, #ddd);
                  background: var(--secondary-background-color, #f1f3f6);
                  color: var(--primary-text-color); }
@@ -1107,6 +1256,14 @@ class LemonFloorplanCardEditor extends HTMLElement {
         .err { padding: 12px; color: var(--error-color, #db4437); font: 13px ui-monospace, monospace; }
       </style>
       <div class="bar">
+        <label>방 색 기본값
+          <select id="tint">
+            <option value="temperature">온도</option>
+            <option value="light">조명</option>
+            <option value="device">켜진 기기</option>
+            <option value="off">칠하지 않음</option>
+          </select>
+        </label>
         <button id="reset">배치 되돌리기</button>
         <span><b>끌기</b> 이동 · <kbd>휠</kbd> 크기 · <kbd>Shift</kbd>+<kbd>휠</kbd> 회전
               · <kbd>←↑↓→</kbd> 미세조정</span>
@@ -1140,6 +1297,12 @@ class LemonFloorplanCardEditor extends HTMLElement {
     this.addEventListener("keydown", (e) => this._key(e));
     this.tabIndex = 0;
     this.shadowRoot.getElementById("reset").onclick = () => this._reset();
+    const tint = this.shadowRoot.getElementById("tint");
+    tint.value = this._config.room_tint ?? "temperature";
+    tint.onchange = () => {
+      this._config = { ...this._config, room_tint: tint.value };
+      this._dispatch();
+    };
     this._count();
   }
 
@@ -1236,6 +1399,10 @@ class LemonFloorplanCardEditor extends HTMLElement {
     if (Object.keys(layout).length) this._config.layout = layout;
     else delete this._config.layout;
     this._count();
+    this._dispatch();
+  }
+
+  _dispatch() {
     this.dispatchEvent(new CustomEvent("config-changed", {
       detail: { config: this._config }, bubbles: true, composed: true,
     }));

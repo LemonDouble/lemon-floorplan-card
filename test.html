@@ -82,6 +82,12 @@ const ENTITIES = [
   // 화장실 / 현관
   {entity_id:"switch.hwajangsil_deung_seuwici",  device_id:"dev_hwajangsil"},
   {entity_id:"lock.0x00158d008b0be468",          device_id:"dev_doorlock"},
+  // 조명 틴트용. 나머지 천장등과 라인조명도 방에 걸어 둬야 방별 판정을 볼 수 있다
+  {entity_id:"switch.cimsil_seuwici",            area_id:"cimsil"},
+  {entity_id:"switch.jubang_seuwici",            area_id:"jubang"},
+  {entity_id:"switch.0x8cf681fffe92a130_top",    area_id:"jageunbang"},
+  {entity_id:"switch.0x8cf681fffe92a130_bottom", area_id:"dwi_beranda"},
+  {entity_id:"light.yeelink_strip6_3ebe_light",  area_id:"geosil"},
 ];
 const S = (state, attrs={}) => ({ state, attributes: attrs });
 const STATES = {
@@ -158,14 +164,24 @@ Object.assign(STATES, {
   "sensor.air_detector_pm10": S("58",  {friendly_name:"PM10",  unit_of_measurement:"㎍/㎥", device_class:"pm10"}),
 });
 const calls = [];
+// frontend user data 는 HA 사용자별 저장소다. 하네스에서는 새로고침해도 남도록 localStorage 로 흉내낸다
+const userData = JSON.parse(localStorage.getItem("fp-test-user-data") || "{}");
 const hass = {
   states: STATES,
   callService: (d,s,x) => { calls.push([d,s,x]); },
-  callWS: async ({type}) => ({
-    "config/area_registry/list":   AREAS,
-    "config/device_registry/list": DEVICES,
-    "config/entity_registry/list": ENTITIES,
-  }[type]),
+  callWS: async (msg) => {
+    if (msg.type === "frontend/get_user_data") return { value: userData[msg.key] ?? null };
+    if (msg.type === "frontend/set_user_data") {
+      userData[msg.key] = msg.value;
+      localStorage.setItem("fp-test-user-data", JSON.stringify(userData));
+      return null;
+    }
+    return {
+      "config/area_registry/list":   AREAS,
+      "config/device_registry/list": DEVICES,
+      "config/entity_registry/list": ENTITIES,
+    }[msg.type];
+  },
 };
 
 // ── 구동 ───────────────────────────────────────────────────────
