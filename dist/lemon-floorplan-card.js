@@ -176,8 +176,9 @@ function remainingLines(machineState, finishState) {
   return [`${Math.floor(minutes / 60)}시간`, ...(rest ? [`${rest}분`] : [])];
 }
 
-/** 방 온도 옆 추세 화살표. 1시간 전보다 이만큼(℃) 이상 변했을 때만 붙인다 */
-const TREND_MIN_DELTA = 1;
+/** 방 온·습도 옆 추세 화살표. 1시간 전보다 이만큼 이상 변했을 때만 붙인다.
+ *  습도는 평소에도 시간당 1~2.5% 흐르므로, 환기·가습기처럼 뚜렷한 변화만 잡도록 5% 로 둔다. */
+const TREND_MIN_DELTA = { temperature: 1, humidity: 5 };
 const TREND_WINDOW_MS = 60 * 60 * 1000;
 const TREND_REFRESH_MS = 10 * 60 * 1000;
 
@@ -1102,14 +1103,13 @@ class LemonFloorplanCard extends HTMLElement {
   }
 
   /**
-   * 방 대표 온도 센서들의 1시간 전 값을 읽어 둔다. 추세 화살표의 기준이다.
+   * 방 대표 온·습도 센서들의 1시간 전 값을 읽어 둔다. 추세 화살표의 기준이다.
    * 1시간 전 시점의 1초 구간만 요청하면 그 순간의 상태(include_start_time_state)만 온다.
    */
   async _loadHourAgo() {
     this._hourAgoLoadedAt = Date.now();
     const entityIds = Object.keys(this._rooms || {})
-      .map((areaId) => this._envOf(areaId).temperature?.entity_id)
-      .filter(Boolean);
+      .flatMap((areaId) => Object.values(this._envOf(areaId)).map((state) => state.entity_id));
     if (!entityIds.length) return;
     const start = new Date(Date.now() - TREND_WINDOW_MS);
     try {
@@ -1127,15 +1127,15 @@ class LemonFloorplanCard extends HTMLElement {
         entityIds.map((entityId) => [entityId, parseFloat(history[entityId]?.[0]?.s)]));
       this._paintEnvLabels();
     } catch (err) {
-      console.warn(`[${CARD_TAG}] 1시간 전 온도를 읽지 못했습니다`, err);
+      console.warn(`[${CARD_TAG}] 1시간 전 온·습도를 읽지 못했습니다`, err);
     }
   }
 
   /** 1시간 전보다 TREND_MIN_DELTA 이상 변했으면 화살표. 기록이 없으면 NaN 이라 빈 문자열이 된다 */
-  _trendArrow(state) {
-    // 16.06 - 15.06 이 0.9999… 로 떨어지는 부동소수점 오차 때문에 0.01℃ 로 맞춘 뒤 비교한다
+  _trendArrow(state, key) {
+    // 16.06 - 15.06 이 0.9999… 로 떨어지는 부동소수점 오차 때문에 0.01 단위로 맞춘 뒤 비교한다
     const delta = Math.round((parseFloat(state.state) - this._hourAgo?.[state.entity_id]) * 100) / 100;
-    if (!(Math.abs(delta) >= TREND_MIN_DELTA)) return "";
+    if (!(Math.abs(delta) >= TREND_MIN_DELTA[key])) return "";
     return delta > 0 ? "↑" : "↓";
   }
 
@@ -1147,7 +1147,7 @@ class LemonFloorplanCard extends HTMLElement {
       if (!st) continue;
       const v = parseFloat(st.state);
       if (!Number.isFinite(v)) continue;              // unavailable 은 건너뛴다
-      const arrow = key === "temperature" ? this._trendArrow(st) : "";
+      const arrow = this._trendArrow(st, key);
       const text = `${round1(v)}${st.attributes.unit_of_measurement || ""}${arrow && ` ${arrow}`}`;
       out.push({ entityId: st.entity_id, text });
     }
