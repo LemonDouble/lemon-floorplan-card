@@ -38,6 +38,7 @@ const EMBEDDED_ASSETS = {}; /*__ASSETS__*/
  * 방 색(틴트)을 정하는 방식.
  *
  *   temperature (기본)  방 색 = 그 방 온도. 기기 켜짐은 가구 이펙트가 알린다.
+ *   humidity            방 색 = 그 방 습도.
  *   light               방 색 = 조명. 천장등이 켜지면 방이 밝아지고, 간접등만
  *                       켜져 있으면 램프 자리에서 주황빛이 번진다.
  *   device              방 색 = 켜진 기기 종류.
@@ -51,14 +52,14 @@ const EMBEDDED_ASSETS = {}; /*__ASSETS__*/
  * 그쪽이 이긴다. 토글 값은 HA 사용자별 frontend user data 에 저장한다 — 같은
  * 계정이면 폰과 PC 가 공유하고, 키오스크처럼 다른 계정은 따로 기억한다.
  */
-const TINT_TOGGLE = [["temperature", "온도"], ["light", "조명"]];
+const TINT_TOGGLE = [["temperature", "온도"], ["humidity", "습도"], ["light", "조명"]];
 const USER_DATA_KEY = CARD_TAG;
 
 /** 온도 구간. 위에서부터 v < max 를 처음 만족하는 칸이 이긴다.
  *  쾌적 구간(tint: null)은 일부러 칠하지 않는다 — 늘 물들어 있으면 경고가 묻힌다.
  *  경계값은 위 칸에 속한다 (26.0 은 쾌적이 아니라 warm). */
 const TEMP_BANDS = { cold: 18, cool: 22, warm: 26, hot: 29 };
-const bandsOf = (o = {}) => {
+const tempBandsOf = (o = {}) => {
   const t = { ...TEMP_BANDS, ...o };
   return [
     { max: t.cold,     tint: "temp-cold" },   // 춥다
@@ -66,6 +67,18 @@ const bandsOf = (o = {}) => {
     { max: t.warm,     tint: null        },   // 쾌적
     { max: t.hot,      tint: "temp-warm" },   // 덥다
     { max: Infinity,   tint: "temp-hot"  },   // 많이 덥다
+  ];
+};
+
+/** 습도 구간. 규칙은 온도 구간과 같다 (60.0 은 쾌적이 아니라 humid). */
+const HUMIDITY_BANDS = { very_dry: 30, dry: 40, humid: 60 };
+const humidityBandsOf = (o = {}) => {
+  const h = { ...HUMIDITY_BANDS, ...o };
+  return [
+    { max: h.very_dry, tint: "hum-very-dry" },   // 매우 건조하다
+    { max: h.dry,      tint: "hum-dry"      },   // 건조하다
+    { max: h.humid,    tint: null           },   // 쾌적
+    { max: Infinity,   tint: "hum-humid"    },   // 습하다
   ];
 };
 
@@ -116,6 +129,7 @@ const OBJECT_ON = {
   ...ACTIVE_RULES,
   binary_sensor: (s) => s.state === "on",        // 문·창문 열림
   lock:          (s) => s.state === "unlocked",
+  sensor:        (s) => s.state === "run",       // 세탁기·건조기의 machine_state
   // cover 는 일부러 뺐다. 커튼은 열린 것도 정상 상태라 발광시키면 늘 빛나고,
   // 그러면 "켜짐" 과 구분이 안 된다. 대신 좌우 두 폭으로 갈라 실제로 걷히게
   // 만든다 (SVG 의 data-curtain, 아래 _wireCurtains).
@@ -147,6 +161,19 @@ function toneOf(eid, st) {
     case "binary_sensor": return "alert";        // 문·창문 열림
     default:              return "on";           // switch(플러그)·cover·vacuum
   }
+}
+
+/** 세탁기·건조기 위에 붙일 남은 시간의 줄들. 끝나면(stop) 지운다 — 완료는 휴대폰 알림이 알린다.
+ *  "2시간 12분" 은 기기 그림보다 넓어 벽을 넘으므로 시간과 분을 두 줄로 나눈다. */
+function remainingLines(machineState, finishState) {
+  if (machineState === "pause") return ["일시", "정지"];
+  if (machineState !== "run") return [];
+  const minutes = Math.ceil((Date.parse(finishState) - Date.now()) / 60000);
+  if (!Number.isFinite(minutes)) return [];
+  if (minutes <= 0) return ["곧", "끝남"];
+  if (minutes < 60) return [`${minutes}분`];
+  const rest = minutes % 60;
+  return [`${Math.floor(minutes / 60)}시간`, ...(rest ? [`${rest}분`] : [])];
 }
 
 /** 커튼이 열렸을 때 한 폭이 차지하는 창 폭의 비율. 나머지는 창이 드러난다 */
@@ -365,6 +392,12 @@ const CARD_CSS = `
   .plan svg .room[data-tint="temp-warm"] { fill: var(--fp-temp-warm, #ffa726); }
   .plan svg .room[data-tint="temp-hot"]  { fill: var(--fp-temp-hot,  #ef5350); fill-opacity: .23; }
 
+  /* 습도 틴트 (room_tint: humidity). 온도 틴트와 같은 농도, 쾌적 구간은 비운다. */
+  .plan svg .room[data-tint^="hum-"]        { fill-opacity: .17; }
+  .plan svg .room[data-tint="hum-very-dry"] { fill: var(--fp-hum-very-dry, #ef6c00); fill-opacity: .23; }
+  .plan svg .room[data-tint="hum-dry"]      { fill: var(--fp-hum-dry,      #ffb300); }
+  .plan svg .room[data-tint="hum-humid"]    { fill: var(--fp-hum-humid,    #00897b); }
+
   /* 조명 틴트 (room_tint: light).
      천장등은 방 전체를 고르게 밝힌다. 간접등은 방을 칠하지 않고 램프마다 깔린
      번짐 레이어(.glow)를 켠다 — 한 방에 램프가 둘이면 번짐도 두 군데서 난다. */
@@ -510,6 +543,16 @@ class LemonFloorplanCard extends HTMLElement {
 
   getCardSize() { return 8; }
 
+  // 완료 예정 시각은 센서 값이 그대로여도 남은 분이 줄어야 해서 따로 깨운다
+  connectedCallback() {
+    this._clock ??= setInterval(() => { if (this._ready) this._paintRemaining(); }, 30000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._clock);
+    this._clock = null;
+  }
+
   // ── 초기화 ─────────────────────────────────────────────────
 
   async _boot() {
@@ -526,6 +569,7 @@ class LemonFloorplanCard extends HTMLElement {
       this._wireCurtains();
       this._wireLabels();
       this._wireAir();
+      this._wireRemaining();
       this._ready = true;
       this._paint();
     } catch (err) {
@@ -571,7 +615,13 @@ class LemonFloorplanCard extends HTMLElement {
     // 방을 찾을 때 쓰는데, 팝업에서 뺀 조명도 방은 밝혀야 하기 때문이다.
     const byArea = {};
     this._entityArea = {};
+    this._deviceOf = {};
+    this._deviceEntities = {};
     for (const e of entities) {
+      if (e.device_id) {
+        this._deviceOf[e.entity_id] = e.device_id;
+        (this._deviceEntities[e.device_id] ||= []).push(e.entity_id);
+      }
       const area = e.area_id ?? devArea[e.device_id] ?? null;
       if (!area) continue;
       this._entityArea[e.entity_id] = area;
@@ -787,6 +837,7 @@ class LemonFloorplanCard extends HTMLElement {
     this._paintEnvLabels();
     this._paintAir();
     this._paintOutdoor();
+    this._paintRemaining();
   }
 
   _paintOutdoor() {
@@ -858,6 +909,23 @@ class LemonFloorplanCard extends HTMLElement {
       if (l.txt === txt) continue;
       l.txt = txt;
       l.el.textContent = txt;
+    }
+  }
+
+  _paintRemaining() {
+    for (const item of this._remaining || []) {
+      const lines = remainingLines(this._hass.states[item.eid]?.state, this._hass.states[item.finishEid]?.state);
+      const txt = lines.join("\n");
+      if (item.txt === txt) continue;
+      item.txt = txt;
+      // 여러 줄이면 첫 줄을 위로 올려 전체가 기기 중심에 오게 한다
+      item.el.replaceChildren(...lines.map((line, index) => {
+        const tspan = document.createElementNS(item.el.namespaceURI, "tspan");
+        tspan.setAttribute("x", item.el.getAttribute("x"));
+        tspan.setAttribute("dy", index === 0 ? `${-(lines.length - 1) * 0.55}em` : "1.1em");
+        tspan.textContent = line;
+        return tspan;
+      }));
     }
   }
 
@@ -967,10 +1035,13 @@ class LemonFloorplanCard extends HTMLElement {
     if (mode === "device") return this._deviceTint(areaId);
     if (mode === "light") return this._lightTint(areaId);
 
-    const st = this._envOf(areaId).temperature;
+    const [key, bands] = mode === "humidity"
+      ? ["humidity", humidityBandsOf(this._config.humidity_bands)]
+      : ["temperature", tempBandsOf(this._config.temp_bands)];
+    const st = this._envOf(areaId)[key];
     const v = st ? parseFloat(st.state) : NaN;
     if (!Number.isFinite(v)) return null;           // 센서 없는 방은 안 칠한다
-    return bandsOf(this._config.temp_bands).find((b) => v < b.max)?.tint ?? null;
+    return bands.find((b) => v < b.max)?.tint ?? null;
   }
 
   /** 천장등이 하나라도 켜져 있으면 방 전체를 밝힌다. 간접등은 _paintGlows 가 맡는다 */
@@ -1099,6 +1170,31 @@ class LemonFloorplanCard extends HTMLElement {
         return p;
       });
       this._curtains.push({ eid, base, panels });
+    }
+  }
+
+  /**
+   * 세탁기·건조기처럼 machine_state 가 run 을 갖는 가구 위에 남은 시간 자리를 만든다.
+   * 완료 예정 시각은 설정에 적지 않고 같은 device 의 timestamp 센서에서 찾는다.
+   */
+  _wireRemaining() {
+    this._remaining = [];
+    const svg = this.shadowRoot.querySelector("#lemon-floorplan");
+    const labels = svg?.querySelector("#fp-labels");
+    if (!labels) return;
+    const states = this._hass.states;
+    for (const o of this._objects || []) {
+      if (!states[o.eid].attributes.options?.includes("run")) continue;
+      const finishEid = (this._deviceEntities[this._deviceOf[o.eid]] || [])
+        .find((e) => dom(e) === "sensor" && states[e]?.attributes.device_class === "timestamp");
+      if (!finishEid) continue;
+      const box = readBox(o.img);
+      const t = document.createElementNS(svg.namespaceURI, "text");
+      t.setAttribute("class", "remaining");
+      t.setAttribute("x", round1(box.x + box.w / 2));
+      t.setAttribute("y", round1(box.y + box.h / 2));
+      labels.appendChild(t);
+      this._remaining.push({ eid: o.eid, finishEid, el: t });
     }
   }
 
@@ -1277,6 +1373,7 @@ class LemonFloorplanCardEditor extends HTMLElement {
         <label>방 색 기본값
           <select id="tint">
             <option value="temperature">온도</option>
+            <option value="humidity">습도</option>
             <option value="light">조명</option>
             <option value="device">켜진 기기</option>
             <option value="off">칠하지 않음</option>

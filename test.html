@@ -44,6 +44,8 @@ const DEVICES = [
   {id:"dev_purifier",    area_id:"cimsil", name:"Mi Air Purifier 3/3H"},
   {id:"dev_hwajangsil",  area_id:"hwajangsil", name:"화장실 벽 스위치"},
   {id:"dev_doorlock",    area_id:"hyeongwan", name:"현관 도어락"},
+  {id:"dev_washer",      area_id:"dwi_beranda", name:"세탁기"},
+  {id:"dev_dryer",       area_id:"dwi_beranda", name:"건조기"},
 ];
 const ENTITIES = [
   // 거실
@@ -88,6 +90,10 @@ const ENTITIES = [
   {entity_id:"switch.0x8cf681fffe92a130_top",    area_id:"jageunbang"},
   {entity_id:"switch.0x8cf681fffe92a130_bottom", area_id:"dwi_beranda"},
   {entity_id:"light.yeelink_strip6_3ebe_light",  area_id:"jubang"},
+  {entity_id:"sensor.setaggi_washer_machine_state",     device_id:"dev_washer"},
+  {entity_id:"sensor.setaggi_washer_completion_time",   device_id:"dev_washer"},
+  {entity_id:"sensor.geonjogi_dryer_machine_state",     device_id:"dev_dryer"},
+  {entity_id:"sensor.geonjogi_dryer_completion_time",   device_id:"dev_dryer"},
 ];
 const S = (state, attrs={}) => ({ state, attributes: attrs });
 const STATES = {
@@ -133,8 +139,10 @@ Object.assign(STATES, {
   "humidifier.xiaomi_p3_6236_humidifier": S("off",{friendly_name:"가습기"}),
   "vacuum.enteopeuraijeu":            S("docked",{friendly_name:"로봇청소기"}),
   "sensor.lemon_weight":              S("70.1",{friendly_name:"몸무게"}),
-  "sensor.setaggi_washer_machine_state": S("stop",{friendly_name:"세탁기"}),
-  "sensor.geonjogi_dryer_machine_state": S("stop",{friendly_name:"건조기"}),
+  "sensor.setaggi_washer_machine_state": S("stop",{friendly_name:"세탁기", options:["pause","run","stop"], device_class:"enum"}),
+  "sensor.geonjogi_dryer_machine_state": S("stop",{friendly_name:"건조기", options:["pause","run","stop"], device_class:"enum"}),
+  "sensor.setaggi_washer_completion_time": S("unknown",{friendly_name:"세탁기 완료 시간", device_class:"timestamp"}),
+  "sensor.geonjogi_dryer_completion_time": S("unknown",{friendly_name:"건조기 완료 시간", device_class:"timestamp"}),
   "binary_sensor.ap_beranda_cangmunsenseo_contact": S("on",{friendly_name:"앞베란다 창문"}),
   "binary_sensor.0xa4c138816d4b88e1_contact": S("off",{friendly_name:"현관문"}),
 });

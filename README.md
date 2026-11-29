@@ -9,7 +9,9 @@ SVG 평면도로 집 상태를 한눈에 보고, 방을 눌러 기기를 제어�
 - 팝업 제목 옆의 **온도나 습도 값을 누르면** 그 센서의 more-info 가 열려 그래프를 볼 수
   있습니다.
 - 켜진 조명은 발광하고, 조명이 아닌 기기는 도메인 색 테두리만 두릅니다.
-- **방 색은 온도 또는 조명입니다.** 카드 왼쪽 위 토글로 바꿉니다.
+- 세탁기·건조기가 돌고 있으면 그림 위에 남은 시간이 붙습니다. SVG 에 `machine_state` 센서를
+  연결해 두면, 같은 device 의 완료 예정 시각(timestamp) 센서를 자동으로 찾습니다.
+- **방 색은 온도, 습도, 조명 중 하나입니다.** 카드 왼쪽 위 토글로 바꿉니다.
 - 방과 기기의 매핑을 설정에 적지 않습니다. HA area 레지스트리를 런타임에 읽습니다.
 
 ## 설치
@@ -47,8 +49,9 @@ Dashboards → 우상단 메뉴 → Resources 에서 `/local/lemon-floorplan-car
 | `demote` | "자주 쓰는 것" 에서만 뺄 엔티티. 전체 보기에는 남습니다 |
 | `popup_features` | 팝업 타일의 feature 목록을 엔티티별로 **교체** (`entity_id: [feature, …]`) |
 | `show_env` | 방 이름 아래 온·습도 표시. 기본 켜짐, `false` 로 끕니다 |
-| `room_tint` | 방 색의 기본값. `temperature`(기본) / `light` / `device` / `off`. 카드 편집기에서도 고를 수 있습니다 |
+| `room_tint` | 방 색의 기본값. `temperature`(기본) / `humidity` / `light` / `device` / `off`. 카드 편집기에서도 고를 수 있습니다 |
 | `temp_bands` | 온도 구간 경계(℃). 기본 `{cold: 18, cool: 22, warm: 26, hot: 29}` |
+| `humidity_bands` | 습도 구간 경계(%). 기본 `{very_dry: 30, dry: 40, humid: 60}` |
 | `air` | 평면도 아래 공기질 줄에 놓을 엔티티 목록 |
 | `outdoor` | 카드 제목 옆에 실외 온·습도 표시. `weather` 엔티티 하나 또는 센서 목록 |
 | `rooms.<area>.order` | "자주 쓰는 것" 에서 **앞으로 당길** 엔티티. 적은 것만 이 순서로 오고 나머지는 그대로입니다 |
@@ -90,6 +93,10 @@ rooms:
 있으면 경고가 묻힙니다. 경계는 `temp_bands` 로 옮길 수 있고, 온습도 센서가 없는 방은
 칠하지 않습니다. `room_tint: device` 로 하면 켜진 기기 종류로 칠합니다.
 
+`room_tint: humidity` 로 하면 습도로 칠합니다. 온도와 같은 방식으로 쾌적 구간(40~60%)은
+칠하지 않고, 건조하면 노란색·주황색, 습하면 청록색으로 칠합니다. 경계는
+`humidity_bands` 로 옮길 수 있습니다.
+
 `room_tint: light` 로 하면 조명으로 칠합니다.
 
 - 천장등(`ceiling-light`)이 켜지면 방 전체가 밝아집니다.
@@ -98,7 +105,7 @@ rooms:
 - 조명이 어느 방인지는 엔티티의 HA area 로 정합니다. area 가 없는 조명은 방을 칠하지
   않습니다.
 
-카드 왼쪽 위의 **온도 / 조명** 토글로 바로 바꿀 수 있습니다. 고른 값은 HA 사용자별로
+카드 왼쪽 위의 **온도 / 습도 / 조명** 토글로 바로 바꿀 수 있습니다. 고른 값은 HA 사용자별로
 저장되어([frontend user data](https://github.com/home-assistant/core/blob/dev/homeassistant/components/frontend/storage.py))
 같은 계정의 다른 기기에서도 이어지고, `room_tint` 보다 우선합니다. 그래서 토글을 한 번
 누른 계정에서는 `room_tint` 를 바꿔도 화면이 그대로입니다.
