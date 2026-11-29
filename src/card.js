@@ -86,7 +86,7 @@ const AIR_KINDS = {
   pm25:                       { label: "PM2.5", bands: [[16,  "good"], [36,   "ok"], [76,   "warn"], [Infinity, "bad"]] },
   pm10:                       { label: "PM10",  bands: [[31,  "good"], [81,   "ok"], [151,  "warn"], [Infinity, "bad"]] },
   pm1:                        { label: "PM1.0", bands: [[16,  "good"], [36,   "ok"], [76,   "warn"], [Infinity, "bad"]] },
-  volatile_organic_compounds: { label: "VOC",   bands: [[0.3, "good"], [1,    "ok"], [3,    "warn"], [Infinity, "bad"]] },
+  volatile_organic_compounds: { label: "TVOC",  bands: [[0.3, "good"], [1,    "ok"], [3,    "warn"], [Infinity, "bad"]], digits: 2 },
 };
 
 /** device 방식의 우선순위. 위에 있을수록 세다.
@@ -861,11 +861,12 @@ class LemonFloorplanCard extends HTMLElement {
       const ok = Number.isFinite(v);
       const level = ok ? item.kind.bands.find(([max]) => v < max)[1] : "none";
       const unit = (ok && st.attributes.unit_of_measurement) || "";
-      const sig = `${level}|${ok ? round1(v) : "—"}|${unit}`;
+      const shown = ok ? Number(v.toFixed(item.kind.digits ?? 1)) : "—";
+      const sig = `${level}|${shown}|${unit}`;
       if (item.sig === sig) continue;
       item.sig = sig;
       item.el.dataset.level = level;
-      item.el.querySelector("b").textContent = ok ? round1(v) : "—";
+      item.el.querySelector("b").textContent = shown;
       item.el.querySelector("i").textContent = unit;
     }
   }

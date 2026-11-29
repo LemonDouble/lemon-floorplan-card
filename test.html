@@ -157,11 +157,12 @@ Object.assign(STATES, {
 });
 
 // 공기질. 라벨·단위·등급은 device_class 로 정해지므로 이게 없으면 줄 자체가 안 생긴다.
-// 값은 등급이 섞이게 골랐다 — CO2 좋음(색 없음) / PM2.5 주의 / PM10 보통.
+// 값은 등급이 섞이게 골랐다 — CO2 좋음(색 없음) / PM2.5 주의 / PM10 보통 / TVOC 좋음(소수 둘째 자리).
 Object.assign(STATES, {
   "sensor.air_detector":      S("612", {friendly_name:"CO2",   unit_of_measurement:"ppm",   device_class:"carbon_dioxide"}),
   "sensor.air_detector_pm25": S("42",  {friendly_name:"PM2.5", unit_of_measurement:"㎍/㎥", device_class:"pm25"}),
   "sensor.air_detector_pm10": S("58",  {friendly_name:"PM10",  unit_of_measurement:"㎍/㎥", device_class:"pm10"}),
+  "sensor.air_detector_tvoc": S("0.22", {friendly_name:"TVOC",  unit_of_measurement:"mg/㎥", device_class:"volatile_organic_compounds"}),
 });
 const calls = [];
 // frontend user data 는 HA 사용자별 저장소다. 하네스에서는 새로고침해도 남도록 localStorage 로 흉내낸다
@@ -190,7 +191,7 @@ card.setConfig({
   floorplan: "./floorplan.svg",
   title: "우리집",
   exclude_devices: ["EFM Networks ipTIME AX2004M"],
-  air: ["sensor.air_detector", "sensor.air_detector_pm25", "sensor.air_detector_pm10"],
+  air: ["sensor.air_detector", "sensor.air_detector_pm25", "sensor.air_detector_pm10", "sensor.air_detector_tvoc"],
   outdoor: "weather.forecast_jib",
   rooms: {
     geosil: { pin: ["switch.geosil_eeokeon_mupung", "select.geosil_eeokeon_pungryang"],
