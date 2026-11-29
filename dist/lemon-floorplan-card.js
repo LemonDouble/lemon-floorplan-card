@@ -417,13 +417,20 @@ const CARD_CSS = `
     border-bottom: 1px solid var(--divider-color, #e0e0e0);
   }
   .rn  { font: 600 19px/1.2 var(--ha-font-family-body, system-ui, sans-serif); }
-  .env { font-size: 13px; color: var(--secondary-text-color); }
-  .sheet header button {
+  /* .env 는 평면도 SVG 의 <style> 이 이미 쓰는 이름이다. SVG 의 style 은 shadow root
+     전체에 걸려서, 같은 이름을 쓰면 pointer-events:none 까지 물려받아 눌리지 않는다. */
+  .readings { font-size: 13px; color: var(--secondary-text-color); }
+  .readings button {
+    border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: inherit;
+  }
+  .readings button:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .readings button + button::before { content: "·"; padding: 0 8px; display: inline-block; }
+  .sheet header .close {
     margin-inline-start: auto; border: 0; background: transparent;
     color: var(--secondary-text-color); font-size: 22px; line-height: 1;
     cursor: pointer; padding: 2px 8px; border-radius: 8px;
   }
-  .sheet header button:hover { background: var(--secondary-background-color, #eee); }
+  .sheet header .close:hover { background: var(--secondary-background-color, #eee); }
 
   .body { overflow-y: auto; padding: 14px; }
   /* 1fr 은 minmax(auto,1fr) 이라 칸이 내용의 min-content 아래로 안 줄어든다.
@@ -847,7 +854,7 @@ class LemonFloorplanCard extends HTMLElement {
   /** 방 이름 아래 온·습도. 평면도는 좁아서 팝업보다 구분자를 줄인다 */
   _paintEnvLabels() {
     for (const l of this._envLabels || []) {
-      const txt = this._envSummary(l.areaId, " · ");
+      const txt = this._envReadings(l.areaId).map((reading) => reading.text).join(" · ");
       if (l.txt === txt) continue;
       l.txt = txt;
       l.el.textContent = txt;
@@ -881,7 +888,7 @@ class LemonFloorplanCard extends HTMLElement {
 
     this._live = [];
     dlg.querySelector(".rn").textContent = this._areaName[areaId] || areaId;
-    dlg.querySelector(".env").textContent = this._envSummary(areaId);
+    this._fillEnvButtons(dlg.querySelector(".readings"), areaId);
     body.innerHTML = "";
 
     if (!room || !room.count) {
@@ -1011,17 +1018,27 @@ class LemonFloorplanCard extends HTMLElement {
     return out;
   }
 
-  /** 방 온습도를 한 줄로. 팝업 헤더와 평면도 라벨이 함께 쓴다 */
-  _envSummary(areaId, sep = "  ·  ") {
+  /** 방 온습도 값들. 팝업 헤더와 평면도 라벨이 함께 쓴다 */
+  _envReadings(areaId) {
     const env = this._envOf(areaId), out = [];
     for (const key of ["temperature", "humidity"]) {
       const st = env[key];
       if (!st) continue;
       const v = parseFloat(st.state);
       if (!Number.isFinite(v)) continue;              // unavailable 은 건너뛴다
-      out.push(`${round1(v)}${st.attributes.unit_of_measurement || ""}`);
+      out.push({ entityId: st.entity_id, text: `${round1(v)}${st.attributes.unit_of_measurement || ""}` });
     }
-    return out.join(sep);
+    return out;
+  }
+
+  /** 팝업 헤더의 온습도. 값을 누르면 more-info 가 열려 그 센서의 그래프를 볼 수 있다 */
+  _fillEnvButtons(container, areaId) {
+    container.replaceChildren(...this._envReadings(areaId).map((reading) => {
+      const button = document.createElement("button");
+      button.textContent = reading.text;
+      button.onclick = () => this._moreInfo(reading.entityId);
+      return button;
+    }));
   }
 
   /**
@@ -1193,13 +1210,13 @@ class LemonFloorplanCard extends HTMLElement {
 
       <dialog>
         <div class="sheet">
-          <header><span class="rn"></span><span class="env"></span><button title="닫기">&times;</button></header>
+          <header><span class="rn"></span><span class="readings"></span><button class="close" title="닫기" autofocus>&times;</button></header>
           <div class="body"></div>
         </div>
       </dialog>
     `;
     const dlg = this.shadowRoot.querySelector("dialog");
-    dlg.querySelector("header button").onclick = () => dlg.close();
+    dlg.querySelector("header .close").onclick = () => dlg.close();
     dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
     dlg.addEventListener("close", () => { this._live = []; });
   }
