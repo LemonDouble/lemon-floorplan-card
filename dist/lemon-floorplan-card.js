@@ -176,6 +176,11 @@ function remainingLines(machineState, finishState) {
   return [`${Math.floor(minutes / 60)}시간`, ...(rest ? [`${rest}분`] : [])];
 }
 
+/** 방 온도 옆 추세 화살표. 1시간 전보다 이만큼(℃) 이상 변했을 때만 붙인다 */
+const TREND_MIN_DELTA = 1;
+const TREND_WINDOW_MS = 60 * 60 * 1000;
+const TREND_REFRESH_MS = 10 * 60 * 1000;
+
 /** 커튼이 열렸을 때 한 폭이 차지하는 창 폭의 비율. 나머지는 창이 드러난다 */
 const CURTAIN_OPEN = 0.13;
 
@@ -543,14 +548,20 @@ class LemonFloorplanCard extends HTMLElement {
 
   getCardSize() { return 8; }
 
-  // 완료 예정 시각은 센서 값이 그대로여도 남은 분이 줄어야 해서 따로 깨운다
+  // 완료 예정 시각과 1시간 전 온도는 센서 값이 그대로여도 시간이 지나면 바뀌어서 따로 깨운다
   connectedCallback() {
-    this._clock ??= setInterval(() => { if (this._ready) this._paintRemaining(); }, 30000);
+    this._clock ??= setInterval(() => this._tick(), 30000);
   }
 
   disconnectedCallback() {
     clearInterval(this._clock);
     this._clock = null;
+  }
+
+  _tick() {
+    if (!this._ready) return;
+    this._paintRemaining();
+    if (Date.now() - (this._hourAgoLoadedAt ?? 0) >= TREND_REFRESH_MS) this._loadHourAgo();
   }
 
   // ── 초기화 ─────────────────────────────────────────────────
@@ -572,6 +583,7 @@ class LemonFloorplanCard extends HTMLElement {
       this._wireRemaining();
       this._ready = true;
       this._paint();
+      this._loadHourAgo();
     } catch (err) {
       this._fail(err);
     } finally {
@@ -1089,6 +1101,44 @@ class LemonFloorplanCard extends HTMLElement {
     return out;
   }
 
+  /**
+   * 방 대표 온도 센서들의 1시간 전 값을 읽어 둔다. 추세 화살표의 기준이다.
+   * 1시간 전 시점의 1초 구간만 요청하면 그 순간의 상태(include_start_time_state)만 온다.
+   */
+  async _loadHourAgo() {
+    this._hourAgoLoadedAt = Date.now();
+    const entityIds = Object.keys(this._rooms || {})
+      .map((areaId) => this._envOf(areaId).temperature?.entity_id)
+      .filter(Boolean);
+    if (!entityIds.length) return;
+    const start = new Date(Date.now() - TREND_WINDOW_MS);
+    try {
+      const history = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: start.toISOString(),
+        end_time: new Date(start.getTime() + 1000).toISOString(),
+        entity_ids: entityIds,
+        include_start_time_state: true,
+        significant_changes_only: false,
+        minimal_response: true,
+        no_attributes: true,
+      });
+      this._hourAgo = Object.fromEntries(
+        entityIds.map((entityId) => [entityId, parseFloat(history[entityId]?.[0]?.s)]));
+      this._paintEnvLabels();
+    } catch (err) {
+      console.warn(`[${CARD_TAG}] 1시간 전 온도를 읽지 못했습니다`, err);
+    }
+  }
+
+  /** 1시간 전보다 TREND_MIN_DELTA 이상 변했으면 화살표. 기록이 없으면 NaN 이라 빈 문자열이 된다 */
+  _trendArrow(state) {
+    // 16.06 - 15.06 이 0.9999… 로 떨어지는 부동소수점 오차 때문에 0.01℃ 로 맞춘 뒤 비교한다
+    const delta = Math.round((parseFloat(state.state) - this._hourAgo?.[state.entity_id]) * 100) / 100;
+    if (!(Math.abs(delta) >= TREND_MIN_DELTA)) return "";
+    return delta > 0 ? "↑" : "↓";
+  }
+
   /** 방 온습도 값들. 팝업 헤더와 평면도 라벨이 함께 쓴다 */
   _envReadings(areaId) {
     const env = this._envOf(areaId), out = [];
@@ -1097,7 +1147,9 @@ class LemonFloorplanCard extends HTMLElement {
       if (!st) continue;
       const v = parseFloat(st.state);
       if (!Number.isFinite(v)) continue;              // unavailable 은 건너뛴다
-      out.push({ entityId: st.entity_id, text: `${round1(v)}${st.attributes.unit_of_measurement || ""}` });
+      const arrow = key === "temperature" ? this._trendArrow(st) : "";
+      const text = `${round1(v)}${st.attributes.unit_of_measurement || ""}${arrow && ` ${arrow}`}`;
+      out.push({ entityId: st.entity_id, text });
     }
     return out;
   }

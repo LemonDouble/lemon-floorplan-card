@@ -175,11 +175,19 @@ Object.assign(STATES, {
 for (const [entityId, state] of Object.entries(STATES)) state.entity_id = entityId;
 const calls = [];
 // frontend user data 는 HA 사용자별 저장소다. 하네스에서는 새로고침해도 남도록 localStorage 로 흉내낸다
+// 추세 화살표용 1시간 전 온도. 비어 있으면 지금 값과 같다고 본다
+window.__hourAgo = {};
+window.__historyCalls = [];
 const userData = JSON.parse(localStorage.getItem("fp-test-user-data") || "{}");
 const hass = {
   states: STATES,
   callService: (d,s,x) => { calls.push([d,s,x]); },
   callWS: async (msg) => {
+    if (msg.type === "history/history_during_period") {
+      window.__historyCalls.push(msg);
+      return Object.fromEntries(msg.entity_ids.map((id) =>
+        [id, [{ s: String(window.__hourAgo[id] ?? STATES[id]?.state), lu: 0 }]]));
+    }
     if (msg.type === "frontend/get_user_data") return { value: userData[msg.key] ?? null };
     if (msg.type === "frontend/set_user_data") {
       userData[msg.key] = msg.value;
